@@ -309,6 +309,28 @@
       #rotateHint { top: auto; bottom: 172px; }
       .interact-prompt { bottom: 160px; }
     }
+
+    /* ===== v18：左上提示窗（guide-card）收放開關 ===== */
+    .guide-toggle {
+      position: absolute; top: 2px; right: 2px; z-index: 6;
+      min-width: 44px; min-height: 44px; padding: 0 12px;
+      display: flex; align-items: center; justify-content: center;
+      background: transparent; color: #b3541e;
+      border: none; border-radius: 999px;
+      font-size: 13px; font-weight: 900; line-height: 1; cursor: pointer;
+      pointer-events: auto; -webkit-tap-highlight-color: transparent;
+    }
+    .guide-card .guide-title { padding-right: 38px; }
+    .guide-card.collapsed {
+      padding: 0; background: transparent; border-color: transparent; box-shadow: none;
+    }
+    .guide-card.collapsed .guide-body { display: none; }
+    .guide-card.collapsed .guide-toggle {
+      position: static;
+      background: rgba(255, 251, 245, 0.95); color: #b3541e;
+      border: 2.5px solid #c98a6b; border-radius: 999px;
+      box-shadow: 0 6px 16px rgba(109, 67, 86, 0.16);
+    }
   </style>
 </head>
 <body>
@@ -335,13 +357,16 @@
   <main id="mainArea">
     <canvas id="gameCanvas" width="1280" height="680"></canvas>
 
-    <div class="guide-card">
+    <div class="guide-card" id="guideCard">
+      <button class="guide-toggle" id="guideToggle" type="button" aria-expanded="true" title="收合／展開提示窗">▲</button>
+      <div class="guide-body">
       <div class="guide-title" id="guideTitle">🧭 咖啡廳店長的商業冒險</div>
       <div id="guideDesc">走進【☕ 自家咖啡廳】可升級硬體與打卡牆；去【📢 廣告看板中心】拼裝受眾與賣點文案測試 PMF！</div>
       <div class="combo-status" id="comboStatus">漏斗組合：尚未搭配（曝光＋留客/品牌可加乘）</div>
       <div class="asset-status" id="assetStatus">店內硬體：基礎設備（上限 110 杯／無自動打卡）</div>
       <div class="quest-badge" id="questBadge">❗ 街上有客人提出行銷委託需求！</div>
       <div class="event-badge" id="eventBadge">❗ 街角「顧客意見箱」有突發事件！</div>
+      </div>
     </div>
 
     <button class="scene-switch-btn" id="exitCafeBtn">🚪 走出店門回到商業街</button>
@@ -4459,6 +4484,42 @@
       assignQuestToNpc(indoorCustomers[0]);
       updateHud();
       loop();
+    })();
+  </script>
+
+  <script>
+    // ===== v18：左上提示窗收放開關（手機預設收合、桌面預設展開；手動切換後記住） =====
+    (function() {
+      var card = document.getElementById("guideCard");
+      var btn = document.getElementById("guideToggle");
+      if (!card || !btn) return;
+      var KEY = "lailing.guideCollapsed.v18";
+      function storedPref() {
+        try {
+          var v = window.localStorage.getItem(KEY);
+          return v === null ? null : (v === "1");
+        } catch (e) { return null; }
+      }
+      function savePref(c) {
+        try { window.localStorage.setItem(KEY, c ? "1" : "0"); } catch (e) {}
+      }
+      function mobileDefault() {
+        var coarse = !!(window.matchMedia && window.matchMedia("(pointer: coarse)").matches);
+        return coarse || window.innerWidth <= 720;
+      }
+      function apply(collapsed) {
+        card.classList.toggle("collapsed", collapsed);
+        btn.textContent = collapsed ? "💡 提示 ▼" : "▲";
+        btn.setAttribute("aria-expanded", collapsed ? "false" : "true");
+      }
+      var pref = storedPref();
+      apply(pref !== null ? pref : mobileDefault());
+      btn.addEventListener("click", function(ev) {
+        ev.stopPropagation();
+        var now = !card.classList.contains("collapsed");
+        apply(now);
+        savePref(now);
+      });
     })();
   </script>
 </body>
