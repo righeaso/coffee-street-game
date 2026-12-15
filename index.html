@@ -331,6 +331,35 @@
       border: 2.5px solid #c98a6b; border-radius: 999px;
       box-shadow: 0 6px 16px rgba(109, 67, 86, 0.16);
     }
+
+    /* ===== v19：全螢幕＋畫面縮放控制（右上控制群） ===== */
+    .view-controls {
+      position: absolute; top: 60px; right: 8px; z-index: 45;
+      display: flex; align-items: center; gap: 6px;
+    }
+    .view-btn {
+      min-width: 44px; min-height: 44px; padding: 0 10px;
+      display: flex; align-items: center; justify-content: center;
+      background: rgba(255, 251, 245, 0.95); color: #b3541e;
+      border: 2.5px solid #c98a6b; border-radius: 999px;
+      font-size: 14px; font-weight: 900; line-height: 1; cursor: pointer;
+      font-family: inherit;
+      box-shadow: 0 6px 16px rgba(109, 67, 86, 0.16);
+      -webkit-tap-highlight-color: transparent;
+    }
+    .view-btn:active { transform: scale(0.94); }
+    .view-btn:disabled { opacity: 0.35; cursor: default; }
+    .view-zoom-label {
+      min-width: 46px; text-align: center; font-size: 12px; font-weight: 900; color: #fff;
+      background: rgba(23, 40, 58, 0.78); border-radius: 999px; padding: 5px 6px;
+    }
+    .view-fs-hint {
+      position: absolute; top: 52px; right: 0; width: 210px;
+      background: rgba(23, 40, 58, 0.92); color: #fff; font-size: 11px; line-height: 1.5;
+      padding: 7px 9px; border-radius: 10px;
+    }
+    #gameCanvas.zoomed { cursor: grab; }
+    #gameCanvas.panning { cursor: grabbing; }
   </style>
 </head>
 <body>
@@ -355,6 +384,15 @@
   </header>
 
   <main id="mainArea">
+
+    <div class="view-controls" id="viewControls">
+      <button class="view-btn" id="fsBtn" type="button" title="全螢幕／退出全螢幕">⛶ 全螢幕</button>
+      <button class="view-btn" id="zoomOutBtn" type="button" title="縮小畫面">－</button>
+      <span class="view-zoom-label" id="zoomLabel">100%</span>
+      <button class="view-btn" id="zoomInBtn" type="button" title="放大畫面">＋</button>
+      <div class="view-fs-hint" id="fsHint" hidden>此裝置不支援網頁全螢幕；可用瀏覽器選單「加入主畫面」後開啟，體驗接近全螢幕。</div>
+    </div>
+
     <canvas id="gameCanvas" width="1280" height="680"></canvas>
 
     <div class="guide-card" id="guideCard">
@@ -4520,6 +4558,129 @@
         apply(now);
         savePref(now);
       });
+    })();
+  </script>
+
+  <script>
+    // ===== v19：全螢幕鈕＋畫面放大／縮小（CSS transform 作用在 canvas 本身；固定 UI 不受影響） =====
+    (function() {
+      var canvas = document.getElementById("gameCanvas");
+      var main = document.getElementById("mainArea");
+      var fsBtn = document.getElementById("fsBtn");
+      var fsHint = document.getElementById("fsHint");
+      var zoomInBtn = document.getElementById("zoomInBtn");
+      var zoomOutBtn = document.getElementById("zoomOutBtn");
+      var zoomLabel = document.getElementById("zoomLabel");
+      if (!canvas || !main) return;
+
+      /* ---------- 全螢幕 ---------- */
+      var rootEl = document.documentElement;
+      var reqFs = rootEl.requestFullscreen || rootEl.webkitRequestFullscreen;
+      var exitFs = document.exitFullscreen || document.webkitExitFullscreen;
+      var canFs = !!reqFs && document.fullscreenEnabled !== false;
+      function isFs() { return !!(document.fullscreenElement || document.webkitFullscreenElement); }
+      function syncFsBtn() { if (fsBtn) fsBtn.textContent = isFs() ? "✕ 退出" : "⛶ 全螢幕"; }
+      if (fsBtn) {
+        if (!canFs) {
+          fsBtn.style.display = "none";
+          if (fsHint) fsHint.hidden = false;
+        } else {
+          fsBtn.addEventListener("click", function(ev) {
+            ev.stopPropagation();
+            try {
+              if (isFs()) {
+                if (exitFs) exitFs.call(document);
+              } else {
+                var p = reqFs.call(rootEl);
+                if (p && typeof p.then === "function") {
+                  p.then(function() {
+                    try {
+                      if (screen.orientation && screen.orientation.lock) {
+                        var lp = screen.orientation.lock("landscape");
+                        if (lp && typeof lp.catch === "function") lp.catch(function() {});
+                      }
+                    } catch (e) {}
+                  }).catch(function() {});
+                }
+              }
+            } catch (e) {}
+          });
+        }
+      }
+      function onFsChange() {
+        syncFsBtn();
+        // canvas 尺寸由 CSS（dvh/max-height）驅動；補發 resize 讓任何版面邏輯跟上，並重算縮放平移夾限
+        try { window.dispatchEvent(new Event("resize")); } catch (e) {}
+        setTimeout(function() { setTransform(false); }, 80);
+      }
+      document.addEventListener("fullscreenchange", onFsChange);
+      document.addEventListener("webkitfullscreenchange", onFsChange);
+      syncFsBtn();
+
+      /* ---------- 縮放＋拖曳平移 ---------- */
+      var STEPS = [0.75, 1, 1.25, 1.5, 2];
+      var zi = 1; // 預設 100%
+      var tx = 0, ty = 0;
+      function clampPan() {
+        var s = STEPS[zi];
+        if (s <= 1) { tx = 0; ty = 0; return; }
+        var maxX = Math.max(0, (canvas.offsetWidth * s - main.clientWidth) / 2);
+        var maxY = Math.max(0, (canvas.offsetHeight * s - main.clientHeight) / 2);
+        if (tx > maxX) tx = maxX; if (tx < -maxX) tx = -maxX;
+        if (ty > maxY) ty = maxY; if (ty < -maxY) ty = -maxY;
+      }
+      function setTransform(animate) {
+        clampPan();
+        canvas.style.transition = animate ? "transform 0.18s ease" : "";
+        canvas.style.transform = "translate(" + tx + "px," + ty + "px) scale(" + STEPS[zi] + ")";
+        canvas.classList.toggle("zoomed", STEPS[zi] > 1);
+        if (zoomLabel) zoomLabel.textContent = Math.round(STEPS[zi] * 100) + "%";
+        if (zoomInBtn) zoomInBtn.disabled = zi >= STEPS.length - 1;
+        if (zoomOutBtn) zoomOutBtn.disabled = zi <= 0;
+      }
+      if (zoomInBtn) zoomInBtn.addEventListener("click", function(ev) {
+        ev.stopPropagation();
+        if (zi < STEPS.length - 1) { zi++; setTransform(true); }
+      });
+      if (zoomOutBtn) zoomOutBtn.addEventListener("click", function(ev) {
+        ev.stopPropagation();
+        if (zi > 0) { zi--; setTransform(true); }
+      });
+
+      var pan = null;
+      var suppressClick = false;
+      canvas.addEventListener("pointerdown", function(e) {
+        if (STEPS[zi] <= 1) return;
+        pan = { x: e.clientX, y: e.clientY, tx: tx, ty: ty, moved: false };
+        try { canvas.setPointerCapture(e.pointerId); } catch (err) {}
+      });
+      canvas.addEventListener("pointermove", function(e) {
+        if (!pan) return;
+        var dx = e.clientX - pan.x, dy = e.clientY - pan.y;
+        if (!pan.moved && Math.abs(dx) + Math.abs(dy) > 6) {
+          pan.moved = true;
+          canvas.classList.add("panning");
+        }
+        if (pan.moved) { tx = pan.tx + dx; ty = pan.ty + dy; setTransform(false); }
+      });
+      function panEnd() {
+        if (pan && pan.moved) suppressClick = true;
+        pan = null;
+        canvas.classList.remove("panning");
+      }
+      canvas.addEventListener("pointerup", panEnd);
+      canvas.addEventListener("pointercancel", panEnd);
+      // 平移過的拖曳不要觸發遊戲的點按移動：在 main 捕獲階段攔下這一次 click
+      main.addEventListener("click", function(e) {
+        if (suppressClick) {
+          suppressClick = false;
+          e.stopPropagation();
+          e.preventDefault();
+        }
+      }, true);
+
+      window.addEventListener("resize", function() { setTransform(false); });
+      setTransform(false);
     })();
   </script>
 </body>
